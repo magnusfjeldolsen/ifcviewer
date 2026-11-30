@@ -20,12 +20,23 @@ export interface HistoryTarget {
   redo(): void;
 }
 
+export interface HistoryShortcutsOptions {
+  /**
+   * Asked before every undo. Returning true means the key press was used up
+   * on something in progress — a half-placed measurement (#64) — and the
+   * history is left alone.
+   */
+  interceptUndo?: () => boolean;
+}
+
 export class HistoryShortcuts {
   private target: HistoryTarget;
+  private options: HistoryShortcutsOptions;
   private listener: (e: KeyboardEvent) => void;
 
-  constructor(target: HistoryTarget) {
+  constructor(target: HistoryTarget, options: HistoryShortcutsOptions = {}) {
     this.target = target;
+    this.options = options;
     this.listener = (e: KeyboardEvent) => this.onKeyDown(e);
     document.addEventListener('keydown', this.listener);
   }
@@ -46,7 +57,7 @@ export class HistoryShortcuts {
     // Z without shift → undo; Z+shift OR Y → redo.
     let handled = false;
     if (key === 'z' && !e.shiftKey) {
-      this.target.undo();
+      if (!this.options.interceptUndo?.()) this.target.undo();
       handled = true;
     } else if ((key === 'z' && e.shiftKey) || key === 'y') {
       this.target.redo();

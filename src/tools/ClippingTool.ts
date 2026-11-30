@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { Tool } from './Tool';
 import { raycastVisible } from '../utils/raycast';
 import { markerScale } from './labelScale';
+import type { HistoryManager } from '../core/history/HistoryManager';
+import { mementoCommand } from '../core/history/mementoCommand';
 
 export interface ClippingToolDeps {
   renderer: THREE.WebGLRenderer;
@@ -22,6 +24,22 @@ export interface ClippingToolDeps {
    * camera would keep gliding under the drag.
    */
   cancelCameraAnimation?: () => void;
+  /**
+   * Shared undo history (#64). Placing, removing and dragging the plane each
+   * push one step; undo and redo put the plane — and its handle — back.
+   */
+  history?: HistoryManager;
+}
+
+/**
+ * Where the section plane is, as a value: the placement (normal and the point
+ * that was clicked) plus how far a drag has pushed it along the normal.
+ * `null` means no plane.
+ */
+export interface ClipPlaneState {
+  normal: THREE.Vector3;
+  point: THREE.Vector3;
+  constant: number;
 }
 
 /**
@@ -105,6 +123,14 @@ export class ClippingTool implements Tool {
   // second finger must neither move it too nor start navigating underneath.
   private dragPointerId: number | null = null;
   private dragPrev = new THREE.Vector2();
+  /**
+   * The plane's constant when the handle was grabbed. One number per drag:
+   * the undo step is built once, at pointer-up, never on a move.
+   */
+  private dragStartConstant = 0;
+
+  /** True between activate() and deactivate(): whether the handle takes drags. */
+  private active = false;
 
   // State-change listeners for the contextual-action tray (and any other
   // observer that wants to react to clip-plane create/remove transitions).
@@ -131,6 +157,7 @@ export class ClippingTool implements Tool {
   }
 
   activate(): void {
+    this.active = true;
     if (this.clipPlane) {
       // Clip plane already exists — resume drag interaction
       this.addDragListeners();
@@ -140,6 +167,7 @@ export class ClippingTool implements Tool {
   }
 
   deactivate(): void {
+    this.active = false;
     this.exitPlacingMode();
     this.removeDragListeners();
     this.deps.canvas.style.cursor = '';
@@ -175,10 +203,107 @@ export class ClippingTool implements Tool {
     return markerScale(distance, this.HANDLE_SCREEN_SIZE, this.deps.camera.fov);
   }
 
-  /** Remove the clip plane, handle, and all state. Used by Reset View. */
+  /**
+   * Remove the clip plane, handle, and all state. Used by "Clear section" and
+   * Reset View; one undo step when there was a plane to remove (Reset View
+   * clears the history straight after, so it leaves nothing to undo).
+   */
   clearClipPlane(): void {
+    const before = this.getPlaneState();
     this.removeDragListeners();
     this.removeClipPlane();
+    this.placeAgainIfActive();
+    if (before) this.record('Remove section plane', before, null);
+  }
+
+  /**
+   * With the tool still on and no plane left, the next click should place
+   * one — otherwise the scissors stay lit and clicks do nothing until C.
+   */
+  private placeAgainIfActive(): void {
+    if (this.active && !this.clipPlane) this.enterPlacingMode();
+  }
+
+  /**
+   * Ctrl+Z while the handle is held: put the plane back where this drag
+   * began and let go, recording nothing. Like cancelling a half-placed
+   * measurement, it reaches no further back. Returns whether a drag was
+   * cancelled.
+   */
+  cancelDrag(): boolean {
+    const id = this.dragPointerId;
+    if (id === null || !this.clipPlane) return false;
+    this.dragPointerId = null;
+    this.deps.canvas.style.cursor = '';
+    if (this.deps.canvas.hasPointerCapture?.(id)) this.deps.canvas.releasePointerCapture(id);
+    this.clipPlane.constant = this.dragStartConstant;
+    this.updateHandlePosition();
+    this.deps.requestRender?.();
+    for (const cb of this.movedListeners) cb();
+    return true;
+  }
+
+  /** The plane as a value, or null when there is none. A fresh copy every call. */
+  getPlaneState(): ClipPlaneState | null {
+    if (!this.clipPlane) return null;
+    return {
+      normal: this.planeNormal.clone(),
+      point: this.planePoint.clone(),
+      constant: this.clipPlane.constant,
+    };
+  }
+
+  /**
+   * Put the plane back to exactly `state` — what undo and redo call. The
+   * handle, the renderer's clipping and every listener follow, so nothing is
+   * left drawn where the plane used to be. Records nothing.
+   */
+  restorePlaneState(state: ClipPlaneState | null): void {
+    // A drag in progress belongs to the plane being replaced; drop it
+    // without recording (endDrag records only outside undo/redo).
+    this.endDrag();
+
+    if (!state) {
+      this.removeDragListeners();
+      this.removeClipPlane();
+      this.placeAgainIfActive();
+      return;
+    }
+
+    const samePlacement =
+      this.clipPlane !== null &&
+      this.planeNormal.equals(state.normal) &&
+      this.planePoint.equals(state.point);
+
+    if (samePlacement) {
+      // Only the drag offset differs: move the plane and its handle in place.
+      this.clipPlane!.constant = state.constant;
+      this.updateHandlePosition();
+      this.deps.requestRender?.();
+      for (const cb of this.movedListeners) cb();
+      return;
+    }
+
+    this.removeDragListeners();
+    this.removeClipPlane();
+    this.planeNormal.copy(state.normal);
+    this.planePoint.copy(state.point);
+    this.installClipPlane(state.constant);
+    // While the tool is on, end up as a click would have left it: placing
+    // done, handle taking drags.
+    if (this.active) {
+      this.exitPlacingMode();
+      this.deps.canvas.style.cursor = '';
+      this.addDragListeners();
+    }
+    this.notifyStateChange();
+  }
+
+  /** Push one undo step, unless this change is itself an undo or redo. */
+  private record(label: string, before: ClipPlaneState | null, after: ClipPlaneState | null): void {
+    const history = this.deps.history;
+    if (!history || history.isApplying()) return;
+    history.push(mementoCommand(label, before, after, (s) => this.restorePlaneState(s)));
   }
 
   /**
@@ -268,17 +393,28 @@ export class ClippingTool implements Tool {
 
     // World-space normal, negated so clipping removes the camera-facing side
     const normalMatrix = new THREE.Matrix3().getNormalMatrix(visibleHit.object.matrixWorld);
-    this.planeNormal.copy(visibleHit.face.normal).applyMatrix3(normalMatrix).normalize().negate();
-    this.planePoint.copy(visibleHit.point);
+    const normal = new THREE.Vector3()
+      .copy(visibleHit.face.normal)
+      .applyMatrix3(normalMatrix)
+      .normalize()
+      .negate();
+    const point = visibleHit.point.clone();
+
+    // Re-placing replaces the old plane: one step either way.
+    const before = this.getPlaneState();
 
     // Remove old plane if re-placing
     this.removeDragListeners();
     this.removeClipPlane();
 
     // Create new plane and exit placing mode
+    this.planeNormal.copy(normal);
+    this.planePoint.copy(point);
     this.createClipPlane();
     this.exitPlacingMode();
     this.deps.canvas.style.cursor = '';
+
+    this.record(before ? 'Move section plane' : 'Add section plane', before, this.getPlaneState());
 
     // Prevent this mousedown from triggering orbit controls
     e.stopPropagation();
@@ -287,16 +423,28 @@ export class ClippingTool implements Tool {
   // ── Clipping phase ─────────────────────────────────────────
 
   private createClipPlane(): void {
+    this.installClipPlane();
+    this.addDragListeners();
+    this.notifyStateChange();
+  }
+
+  /**
+   * Build the plane from `planeNormal` / `planePoint`, optionally pushed to
+   * `constant` by an earlier drag, and draw its handle there.
+   */
+  private installClipPlane(constant?: number): void {
     this.clipPlane = new THREE.Plane();
     this.clipPlane.setFromNormalAndCoplanarPoint(this.planeNormal, this.planePoint);
+    if (constant !== undefined) this.clipPlane.constant = constant;
 
     this.deps.renderer.clippingPlanes = [this.clipPlane];
     this.deps.renderer.localClippingEnabled = true;
 
     this.createHandle();
-    this.addDragListeners();
-
-    this.notifyStateChange();
+    this.updateHandlePosition();
+    // Sized now rather than on the next frame, so a restored handle is never
+    // drawn (or hit-tested) at unit scale.
+    this.update();
   }
 
   private removeClipPlane(): void {
@@ -435,6 +583,7 @@ export class ClippingTool implements Tool {
 
     this.dragPointerId = e.pointerId;
     this.dragPrev.set(e.clientX, e.clientY);
+    this.dragStartConstant = this.clipPlane.constant;
     this.deps.canvas.style.cursor = 'ns-resize';
     this.deps.canvas.setPointerCapture(e.pointerId);
     // A fly-to still running would keep moving the camera under the drag.
@@ -501,13 +650,42 @@ export class ClippingTool implements Tool {
     if (e.pointerId === this.dragPointerId) this.endDrag();
   }
 
-  /** Let go of the handle, however the drag ended. Safe to call when idle. */
+  /**
+   * Let go of the handle, however the drag ended. Safe to call when idle.
+   *
+   * The whole drag is one undo step, built here from the constant saved at
+   * pointer-down and the one the plane has now. A drag that ends where it
+   * started records nothing. When the plane itself is being removed the
+   * drag simply ends — removing the plane is its own step.
+   */
   private endDrag(): void {
     const id = this.dragPointerId;
     if (id === null) return;
     this.dragPointerId = null;
     this.deps.canvas.style.cursor = '';
     if (this.deps.canvas.hasPointerCapture?.(id)) this.deps.canvas.releasePointerCapture(id);
+
+    if (this.clipPlane && this.movedVisibly(this.clipPlane.constant - this.dragStartConstant)) {
+      const after = this.getPlaneState()!;
+      const before = { normal: after.normal.clone(), point: after.point.clone(), constant: this.dragStartConstant };
+      this.record('Move section plane', before, after);
+    }
     for (const cb of this.movedListeners) cb();
+  }
+
+  /**
+   * Whether moving the plane by `delta` world units shows on screen: at least
+   * half a pixel at the handle's depth. A drag dragged out and back to where
+   * it began lands a hair off its start — the conversion from pixels to world
+   * units changes as the handle moves — and that is not a step worth undoing.
+   */
+  private movedVisibly(delta: number): boolean {
+    if (delta === 0) return false;
+    if (!this.handleGroup) return true;
+    const camera = this.deps.camera;
+    const dist = camera.position.distanceTo(this.handleGroup.getWorldPosition(new THREE.Vector3()));
+    const height = this.deps.canvas.getBoundingClientRect().height || 1;
+    const worldPerPx = (2 * dist * Math.tan((camera.fov * Math.PI) / 360)) / height;
+    return Math.abs(delta) >= worldPerPx / 2;
   }
 }
