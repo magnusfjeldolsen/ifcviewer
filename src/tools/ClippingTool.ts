@@ -212,7 +212,35 @@ export class ClippingTool implements Tool {
     const before = this.getPlaneState();
     this.removeDragListeners();
     this.removeClipPlane();
+    this.placeAgainIfActive();
     if (before) this.record('Remove section plane', before, null);
+  }
+
+  /**
+   * With the tool still on and no plane left, the next click should place
+   * one — otherwise the scissors stay lit and clicks do nothing until C.
+   */
+  private placeAgainIfActive(): void {
+    if (this.active && !this.clipPlane) this.enterPlacingMode();
+  }
+
+  /**
+   * Ctrl+Z while the handle is held: put the plane back where this drag
+   * began and let go, recording nothing. Like cancelling a half-placed
+   * measurement, it reaches no further back. Returns whether a drag was
+   * cancelled.
+   */
+  cancelDrag(): boolean {
+    const id = this.dragPointerId;
+    if (id === null || !this.clipPlane) return false;
+    this.dragPointerId = null;
+    this.deps.canvas.style.cursor = '';
+    if (this.deps.canvas.hasPointerCapture?.(id)) this.deps.canvas.releasePointerCapture(id);
+    this.clipPlane.constant = this.dragStartConstant;
+    this.updateHandlePosition();
+    this.deps.requestRender?.();
+    for (const cb of this.movedListeners) cb();
+    return true;
   }
 
   /** The plane as a value, or null when there is none. A fresh copy every call. */
@@ -238,6 +266,7 @@ export class ClippingTool implements Tool {
     if (!state) {
       this.removeDragListeners();
       this.removeClipPlane();
+      this.placeAgainIfActive();
       return;
     }
 
@@ -260,8 +289,13 @@ export class ClippingTool implements Tool {
     this.planeNormal.copy(state.normal);
     this.planePoint.copy(state.point);
     this.installClipPlane(state.constant);
-    // The handle takes drags only while the tool is active, as after a click.
-    if (this.active && !this.placing) this.addDragListeners();
+    // While the tool is on, end up as a click would have left it: placing
+    // done, handle taking drags.
+    if (this.active) {
+      this.exitPlacingMode();
+      this.deps.canvas.style.cursor = '';
+      this.addDragListeners();
+    }
     this.notifyStateChange();
   }
 

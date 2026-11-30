@@ -566,10 +566,10 @@ ${key}`. */
     // Undo/redo chords (Ctrl/Cmd+Z, Ctrl/Cmd+Y, Ctrl/Cmd+Shift+Z). A separate
     // module from KeyboardShortcuts because it needs modifier chords plus a
     // text-input focus guard so native text undo keeps working.
-    // Ctrl+Z with a measurement half placed cancels that placement and
-    // reaches no further back (#64).
+    // Ctrl+Z with a measurement half placed, or the section handle held,
+    // cancels that gesture and reaches no further back (#64).
     this.historyShortcuts = new HistoryShortcuts(this.history, {
-      interceptUndo: () => this.measurementTool.cancelPendingPlacement(),
+      interceptUndo: () => this.measurementTool.cancelPendingPlacement() || this.clippingTool.cancelDrag(),
     });
 
     this.keyboardShortcuts.register({

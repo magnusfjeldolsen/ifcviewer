@@ -269,9 +269,10 @@ export class MeasurementStore {
   // ── Undo / redo (#64) ──────────────────────────────────────
 
   /**
-   * The current measurements, as a value an undo step can hold. Records are
-   * never mutated once added — every change swaps the array — so sharing the
-   * record objects is safe, and a restored measurement keeps its id.
+   * The current measurements, as a value an undo step can hold. The array is
+   * copied (`add` pushes onto the live one), but the records themselves are
+   * never mutated once added, so sharing them is safe and a restored
+   * measurement keeps its id.
    */
   snapshot(): readonly MeasurementRecord[] {
     return [...this.records];

@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as THREE from 'three';
 import { HistoryManager } from '../src/core/history/HistoryManager';
 import { ClippingTool } from '../src/tools/ClippingTool';
+import { HistoryShortcuts } from '../src/ui/HistoryShortcuts';
 
 /**
  * Issue #64: the section plane joins the shared undo history. Placing it,
@@ -198,5 +199,132 @@ describe('section plane undo / redo (#64)', () => {
     expect(moved).toHaveBeenCalledTimes(1);
     history.undo(); // the placement
     expect(state).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('section plane undo — gestures in progress and placing again (#64 review)', () => {
+  let canvas: HTMLCanvasElement;
+  let history: HistoryManager;
+  let tool: ClippingTool;
+  let shortcuts: HistoryShortcuts;
+
+  beforeEach(() => {
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld(true);
+    canvas = document.createElement('canvas');
+    canvas.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100, x: 0, y: 0 }) as DOMRect;
+    canvas.setPointerCapture = () => {};
+    canvas.releasePointerCapture = () => {};
+    document.body.appendChild(canvas);
+    const renderer = { clippingPlanes: [] as THREE.Plane[], localClippingEnabled: false } as unknown as THREE.WebGLRenderer;
+    history = new HistoryManager();
+    tool = new ClippingTool({ renderer, scene: new THREE.Scene(), camera, canvas, history });
+    // The same chain App wires: a pending measurement first, then the handle.
+    const noPendingMeasurement = () => false;
+    shortcuts = new HistoryShortcuts(history, {
+      interceptUndo: () => noPendingMeasurement() || tool.cancelDrag(),
+    });
+    tool.activate();
+  });
+
+  afterEach(() => {
+    shortcuts.dispose();
+    tool.dispose();
+    canvas.remove();
+    mockHit = null;
+  });
+
+  const place = () => {
+    mockHit = hitWithNormal(new THREE.Vector3(0, 1, 0));
+    canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+    mockHit = null;
+  };
+  const pointer = (type: string, y: number) =>
+    canvas.dispatchEvent(new PointerEvent(type, { button: 0, pointerId: 1, clientX: 50, clientY: y, bubbles: true }));
+  const ctrl = (key: string) =>
+    document.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }));
+  const constant = () => tool.getClipPlane()!.constant;
+
+  it('Ctrl+Z mid-drag puts the plane back where the drag began and undoes nothing else', () => {
+    place();
+    pointer('pointerdown', 50);
+    pointer('pointermove', 40);
+    pointer('pointerup', 40); // first drag: one step
+    const afterFirst = constant();
+    const push = vi.spyOn(history, 'push');
+
+    pointer('pointerdown', 40); // grab the handle where the first drag left it
+    expect(tool.isDragging()).toBe(true);
+    pointer('pointermove', 25);
+    expect(constant()).not.toBeCloseTo(afterFirst);
+
+    ctrl('z');
+    expect(tool.isDragging()).toBe(false);
+    expect(constant()).toBe(afterFirst);
+    expect(push).not.toHaveBeenCalled();
+    expect(history.canRedo()).toBe(false);
+
+    // Letting go afterwards records nothing either, and the first drag is
+    // still the next thing to undo.
+    pointer('pointerup', 25);
+    expect(push).not.toHaveBeenCalled();
+    ctrl('z');
+    expect(constant()).not.toBe(afterFirst);
+    expect(tool.hasClipPlane()).toBe(true);
+  });
+
+  it('Ctrl+Z mid-drag leaves an existing redo future alone', () => {
+    place();
+    pointer('pointerdown', 50);
+    pointer('pointermove', 40);
+    pointer('pointerup', 40);
+    history.undo();
+    expect(history.canRedo()).toBe(true);
+    pointer('pointerdown', 50);
+    expect(tool.isDragging()).toBe(true);
+    pointer('pointermove', 45);
+    ctrl('z');
+    expect(history.canRedo()).toBe(true);
+  });
+
+  it('after undoing the plane with the tool on, a click places a new one', () => {
+    place();
+    history.undo();
+    expect(tool.hasClipPlane()).toBe(false);
+    place();
+    expect(tool.hasClipPlane()).toBe(true);
+  });
+
+  it('after "Remove clipping" with the tool on, a click places a new one', () => {
+    place();
+    tool.clearClipPlane();
+    place();
+    expect(tool.hasClipPlane()).toBe(true);
+  });
+
+  it('redo of a placement leaves the tool as a click would: handle drags, clicks do not re-place', () => {
+    place();
+    const placed = tool.getPlaneState();
+    history.undo();
+    history.redo();
+    mockHit = hitWithNormal(new THREE.Vector3(1, 0, 0));
+    canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+    mockHit = null;
+    expect(tool.getPlaneState()).toEqual(placed);
+    tool.update();
+    pointer('pointerdown', 50);
+    expect(tool.isDragging()).toBe(true);
+    pointer('pointerup', 50);
+  });
+
+  it('with the tool off, removing the plane does not start placing', () => {
+    place();
+    tool.deactivate();
+    tool.clearClipPlane();
+    place();
+    expect(tool.hasClipPlane()).toBe(false);
   });
 });
