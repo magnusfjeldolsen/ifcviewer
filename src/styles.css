@@ -23,6 +23,33 @@ html, body {
   display: block;
 }
 
+/* Page text highlight (#127). Buttons, panel headers, the toolbar, the model
+   list and the footer are controls, not text: a drag that starts on one and
+   runs across the view must not paint the page blue. The text people copy
+   opts back in below (and the position label further down). */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable]:not([contenteditable='false']),
+.inspector-title,
+.inspector-class-row,
+.inspector-guid-btn,
+.inspector-row-name,
+.inspector-row-value,
+.inspector-unit-pill,
+.totals-row-name,
+.totals-numbers,
+.help-overlay,
+.param-range,
+.param-units-note {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* Drop zone covers the full viewport */
 #drop-zone {
   position: absolute;

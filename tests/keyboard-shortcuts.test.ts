@@ -129,4 +129,26 @@ describe('KeyboardShortcuts', () => {
     // Other shortcuts are unchanged.
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
     expect(fit).toHaveBeenCalledOnce();
-  });});
+  });
+
+  it("Ctrl/Cmd+C and Ctrl/Cmd+P stay the browser's copy and print (#127)", () => {
+    const section = vi.fn();
+    const position = vi.fn();
+    shortcuts.register({ key: 'c', label: 'Section Cut', action: section });
+    shortcuts.register({ key: 'p', label: 'Position marker', action: position });
+    for (const key of ['c', 'p', 'C', 'P']) {
+      for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+        const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mod });
+        document.body.dispatchEvent(e);
+        expect(e.defaultPrevented).toBe(false);
+      }
+    }
+    expect(section).not.toHaveBeenCalled();
+    expect(position).not.toHaveBeenCalled();
+    // The bare keys still work.
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
+    expect(section).toHaveBeenCalledOnce();
+    expect(position).toHaveBeenCalledOnce();
+  });
+});

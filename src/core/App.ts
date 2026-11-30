@@ -19,6 +19,7 @@ import { Footer } from '../ui/Footer';
 import { CookieBanner } from '../ui/CookieBanner';
 import { KeyboardShortcuts } from '../ui/KeyboardShortcuts';
 import { HistoryShortcuts } from '../ui/HistoryShortcuts';
+import { PageSelectionGuard } from '../ui/PageSelection';
 import { HistoryManager } from './history/HistoryManager';
 import { HelpOverlay } from '../ui/HelpOverlay';
 import { FlyTips, looksTouchOnly } from '../ui/FlyTips';
@@ -140,6 +141,8 @@ export class App {
   // only maps single keys). history.clear() runs on any model add/remove (U2).
   private history: HistoryManager;
   private historyShortcuts!: HistoryShortcuts;
+  /** Esc and a click in the view clear highlighted page text (#127). */
+  private pageSelectionGuard!: PageSelectionGuard;
   private helpOverlay!: HelpOverlay;
   private flyTips: FlyTips;
   /** Dot in a ring at the centre of the view while flying with the mouse captured. */
@@ -562,6 +565,7 @@ ${key}`. */
 
   private setupKeyboardShortcuts(): void {
     this.keyboardShortcuts = new KeyboardShortcuts();
+    this.pageSelectionGuard = new PageSelectionGuard({ canvas: this.viewer.getCanvas() });
 
     // Undo/redo chords (Ctrl/Cmd+Z, Ctrl/Cmd+Y, Ctrl/Cmd+Shift+Z). A separate
     // module from KeyboardShortcuts because it needs modifier chords plus a
@@ -2304,6 +2308,7 @@ ${parameter.key}`);
     this.helpOverlay.dispose();
     this.keyboardShortcuts.dispose();
     if (this.historyShortcuts) this.historyShortcuts.dispose();
+    this.pageSelectionGuard?.dispose();
     this.toolbar.dispose();
     this.modelTreePanel.dispose();
     if (this.inspectorPanel) this.inspectorPanel.dispose();
