@@ -10,6 +10,14 @@ export interface ShortcutEntry {
   action: () => void;
 }
 
+/**
+ * Letters whose Ctrl/Cmd chord is the browser's and must reach it untouched,
+ * whatever single-key shortcut shares the letter: Ctrl+C copies highlighted
+ * text, Ctrl+P prints (#127). Without this, C started a section cut and P the
+ * position marker, and the preventDefault below swallowed the copy or print.
+ */
+const BROWSER_CHORDS = new Set(['c', 'p']);
+
 export class KeyboardShortcuts {
   private shortcuts = new Map<string, ShortcutEntry>();
   private listener: (e: KeyboardEvent) => void;
@@ -27,6 +35,7 @@ export class KeyboardShortcuts {
       const entry = this.shortcuts.get(e.key) ?? this.shortcuts.get(e.key.toLowerCase());
       if (entry) {
         if (entry.plainOnly && (e.ctrlKey || e.metaKey || e.altKey)) return;
+        if ((e.ctrlKey || e.metaKey) && BROWSER_CHORDS.has(e.key.toLowerCase())) return;
         e.preventDefault();
         entry.action();
       }

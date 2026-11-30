@@ -579,9 +579,6 @@ ${key}`. */
     this.keyboardShortcuts.register({
       key: 'c',
       label: 'Section Cut',
-      // Ctrl+C / Cmd+C is copy: highlighted inspector text must reach the
-      // clipboard, not start a section cut and have its copy swallowed (#127).
-      plainOnly: true,
       action: () => {
         if (this.toolManager.isActive('clipping')) {
           const tool = this.toolManager.getActiveTool() as ClippingTool;

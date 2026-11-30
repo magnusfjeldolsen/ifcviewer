@@ -40,7 +40,12 @@ textarea,
 .inspector-guid-btn,
 .inspector-row-name,
 .inspector-row-value,
-.inspector-unit-pill {
+.inspector-unit-pill,
+.totals-row-name,
+.totals-numbers,
+.help-overlay,
+.param-range,
+.param-units-note {
   -webkit-user-select: text;
   user-select: text;
 }
