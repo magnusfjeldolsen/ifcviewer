@@ -126,3 +126,30 @@ describe('HistoryShortcuts', () => {
     expect(history.undo).not.toHaveBeenCalled();
   });
 });
+
+describe('HistoryShortcuts — something in progress takes Ctrl+Z first (#64)', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('when the interceptor uses up the press, history is not undone but the key is still handled', () => {
+    const history = makeFakeHistory();
+    const shortcuts = new HistoryShortcuts(history, { interceptUndo: () => true });
+    const event = fireKey('z', { ctrl: true });
+    expect(history.undo).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+    shortcuts.dispose();
+  });
+
+  it('when there is nothing in progress, Ctrl+Z undoes as usual and redo is never intercepted', () => {
+    const history = makeFakeHistory();
+    const interceptUndo = vi.fn(() => false);
+    const shortcuts = new HistoryShortcuts(history, { interceptUndo });
+    fireKey('z', { ctrl: true });
+    expect(history.undo).toHaveBeenCalledTimes(1);
+    fireKey('y', { ctrl: true });
+    expect(history.redo).toHaveBeenCalledTimes(1);
+    expect(interceptUndo).toHaveBeenCalledTimes(1);
+    shortcuts.dispose();
+  });
+});

@@ -3,8 +3,11 @@ import type { Tool } from './Tool';
 import { raycastVisible } from '../utils/raycast';
 import {
   MeasurementStore,
+  type MeasurementRecord,
   type SerializedMeasurement,
 } from './MeasurementStore';
+import type { HistoryManager } from '../core/history/HistoryManager';
+import { mementoCommand } from '../core/history/mementoCommand';
 import { MeasurementRenderer } from './MeasurementRenderer';
 import { measurementViews } from './measurementViews';
 import { measurementCandidatesAt } from './measurementPicking';
@@ -44,6 +47,11 @@ export interface MeasurementToolDeps {
   onToggleSnapTarget?: (target: SnapTarget) => void;
   /** Called when `S` flips snapping, so the app can persist and report it. */
   onToggleSnapping?: () => void;
+  /**
+   * Shared undo history (#64). A finished measurement, a delete and a clear
+   * are one step each; a half-placed measurement is not in the history at all.
+   */
+  history?: HistoryManager;
 }
 
 /**
@@ -150,9 +158,25 @@ export class MeasurementTool implements Tool {
 
   /** Remove every measurement. Wired to "Clear measurements" and Reset View. */
   clearMeasurements(): void {
-    this.store.clear();
+    const before = this.store.snapshot();
+    if (this.store.clear()) this.record('Clear measurements', before);
     this.clearPendingStart();
     this.deps.requestRender?.();
+  }
+
+  /**
+   * Drop a half-placed measurement and wait for a new first click. What
+   * Ctrl+Z does mid-placement, so it never reaches further back in history.
+   * Returns whether there was anything to cancel.
+   */
+  cancelPendingPlacement(): boolean {
+    if (!this.pickingEnd) return false;
+    this.clearPendingStart();
+    this.view.hidePreview();
+    this.pickingStart = true;
+    this.pickingEnd = false;
+    this.deps.requestRender?.();
+    return true;
   }
 
   /**
@@ -170,7 +194,20 @@ export class MeasurementTool implements Tool {
 
   /** `Delete` / `Backspace` — takes every selected measurement in one go. */
   removeSelectedMeasurement(): boolean {
-    return this.store.removeSelected();
+    const before = this.store.snapshot();
+    const removed = this.store.removeSelected();
+    if (removed) this.record('Delete measurement', before);
+    return removed;
+  }
+
+  /**
+   * Push one undo step from `before` to the store as it is now, unless this
+   * change is itself an undo or redo.
+   */
+  private record(label: string, before: readonly MeasurementRecord[]): void {
+    const history = this.deps.history;
+    if (!history || history.isApplying()) return;
+    history.push(mementoCommand(label, before, this.store.snapshot(), (records) => this.store.restore(records)));
   }
 
   /** D15 — a model went away, so its measurements go with it. */
@@ -345,6 +382,7 @@ export class MeasurementTool implements Tool {
       const endSnapEnd = endFrom(snap);
 
       const modelIds = [this.startModelId, modelId].filter((id): id is string => id !== null);
+      const before = this.store.snapshot();
       this.store.add(resolved.from, resolved.to, modelIds, {
         mode: resolved.mode,
         startSnap: startSnapEnd ?? undefined,
@@ -352,6 +390,7 @@ export class MeasurementTool implements Tool {
         anchor: resolved.anchor,
         anchorAt: resolved.anchorAt,
       });
+      this.record('Add measurement', before);
       this.clearPendingStart();
       this.view.hidePreview();
       this.enterPickStart();
@@ -372,15 +411,8 @@ export class MeasurementTool implements Tool {
   }
 
   private onContextMenu(e: MouseEvent): void {
-    if (this.pickingEnd) {
-      // Right-click cancels the current start point, back to PICK_START
-      e.preventDefault();
-      this.clearPendingStart();
-      this.view.hidePreview();
-      this.pickingStart = true;
-      this.pickingEnd = false;
-      this.deps.requestRender?.();
-    }
+    // Right-click cancels the current start point, back to PICK_START
+    if (this.cancelPendingPlacement()) e.preventDefault();
   }
 
   // ── Snapping ───────────────────────────────────────────────

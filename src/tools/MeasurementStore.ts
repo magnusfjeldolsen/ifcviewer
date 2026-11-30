@@ -266,6 +266,30 @@ export class MeasurementStore {
     this.notify();
   }
 
+  // ── Undo / redo (#64) ──────────────────────────────────────
+
+  /**
+   * The current measurements, as a value an undo step can hold. Records are
+   * never mutated once added — every change swaps the array — so sharing the
+   * record objects is safe, and a restored measurement keeps its id.
+   */
+  snapshot(): readonly MeasurementRecord[] {
+    return [...this.records];
+  }
+
+  /**
+   * Put the measurements back to exactly `records`. A selected id that no
+   * longer exists is dropped. Notifies, so the drawing follows through the
+   * same path as every other change.
+   */
+  restore(records: readonly MeasurementRecord[]): void {
+    this.records = [...records];
+    for (const id of [...this.selectedIds]) {
+      if (!this.get(id)) this.selectedIds.delete(id);
+    }
+    this.notify();
+  }
+
   // ── Session persistence (D6) ───────────────────────────────
 
   serialize(): SerializedMeasurement[] {

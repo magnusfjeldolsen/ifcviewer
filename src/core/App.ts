@@ -229,7 +229,14 @@ ${key}`. */
     // Tools
     this.toolManager = new ToolManager();
 
+    // Undo/redo history. The single owner of the undo/redo stacks; injected
+    // into the tools, AppearanceManager, SelectionManager and SelectionBasket
+    // so each pushes one command per user gesture. Constructed before all of
+    // those consumers.
+    this.history = new HistoryManager();
+
     this.clippingTool = new ClippingTool({
+      history: this.history,
       renderer: this.viewer.getRenderer(),
       scene: this.viewer.getScene(),
       camera: this.viewer.getCamera(),
@@ -259,6 +266,7 @@ ${key}`. */
     };
 
     this.measurementTool = new MeasurementTool({
+      history: this.history,
       renderer: this.viewer.getRenderer(),
       scene: this.viewer.getScene(),
       camera: this.viewer.getCamera(),
@@ -305,11 +313,6 @@ ${key}`. */
       this.measurementTool.update();
       this.positionTool.update();
     });
-
-    // Undo/redo history. The single owner of the undo/redo stacks; injected
-    // into the SelectionManager and SelectionBasket so each pushes one command
-    // per user gesture. Constructed before those consumers.
-    this.history = new HistoryManager();
 
     // Element appearance. Shares the HistoryManager (each
     // hide/isolate/show-all/transparent/opaque = one undoable command).
@@ -563,7 +566,11 @@ ${key}`. */
     // Undo/redo chords (Ctrl/Cmd+Z, Ctrl/Cmd+Y, Ctrl/Cmd+Shift+Z). A separate
     // module from KeyboardShortcuts because it needs modifier chords plus a
     // text-input focus guard so native text undo keeps working.
-    this.historyShortcuts = new HistoryShortcuts(this.history);
+    // Ctrl+Z with a measurement half placed cancels that placement and
+    // reaches no further back (#64).
+    this.historyShortcuts = new HistoryShortcuts(this.history, {
+      interceptUndo: () => this.measurementTool.cancelPendingPlacement(),
+    });
 
     this.keyboardShortcuts.register({
       key: 'c',
